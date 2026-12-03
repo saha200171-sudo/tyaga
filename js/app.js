@@ -1,10 +1,11 @@
 // «Тяга» — дневник тренировок. Экраны рисуются функциями scrX(), окна-шторки — openSheet().
 import { ic, mark } from './icons.js';
 import {
-  DEMO, ACCENTS, CAT_COLORS, TYPES, DISCS, MUSCLES, db, load, save, replaceAll, exportJSON, uid,
+  DEMO, ACCENTS, CAT_COLORS, TYPES, DISCS, MUSCLES, PARAMS, db, load, save, replaceAll, exportJSON, uid,
   iso, parse, today, addDays, weekStart, exById, catById, workout, hasItems, history as exHistory, lastItem, bestBefore, topKg,
 } from './store.js';
 import { visual, MON, MONTH, MONTH_GEN, num, label, CAPTION, HINT, stepOf } from './visuals.js';
+import { BODY } from './bodymap.js';
 
 load();
 if (!DEMO && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
@@ -31,7 +32,7 @@ function applyAccent() {
 applyAccent();
 
 // ——— состояние интерфейса ———
-const ui = { mode: 'week', week: today(), month: today().slice(0, 8) + '01', filter: 'all', order: null, sel: new Set(), ed: null, edKey: '' };
+const ui = { bperiod: 'm', bsel: null, mrange: 'q', mode: 'week', week: today(), month: today().slice(0, 8) + '01', filter: 'all', order: null, sel: new Set(), ed: null, edKey: '' };
 
 function wkTitle(w) {
   if (!w) return 'Новая тренировка';
@@ -58,7 +59,7 @@ function render() {
     case 'o': html = scrOrder(p[1]); break;
     case 'ex': html = scrExEdit(p[1], q); break;
     case 'p': html = scrProgress(p[1]); tab = 'p'; break;
-    case 'body': html = scrBody(); tab = 'body'; break;
+    case 'body': html = scrBody(p[1]); tab = 'body'; break;
     case 'more': html = scrMore(); tab = 'more'; break;
     case 'exs': html = scrExList(); tab = 'more'; break;
     case 'cats': html = scrCats(); tab = 'more'; break;
@@ -366,9 +367,151 @@ function scrProgress(id) {
 }
 
 // ——— ТЕЛО ———
-function scrBody() {
-  return `<div class="cap">Тело</div><h1 class="h-display">Тело</h1>
-    <div class="card empty"><span class="empty-ic">${ic('body', 32)}</span><p><b>Скоро здесь</b></p><p class="sub">Карта мышц — как часто тренируется каждая группа, — и замеры: вес и объёмы по датам. Сделаем следующей версией.</p></div>`;
+const PERIODS = [['w', 'Неделя', 7, [3, 2, 1], 'за неделю'], ['m', 'Месяц', 30, [8, 4, 1], 'за месяц'], ['q', '3 месяца', 91, [20, 10, 1], 'за 3 месяца'], ['y', 'Год', 365, [70, 35, 1], 'за год']];
+const lvl = (n, th) => (n >= th[0] ? 3 : n >= th[1] ? 2 : n >= th[2] ? 1 : 0);
+// Сколько тренировок за период задело каждую группу мышц (по отметкам мышц у упражнений)
+function muscleStats(days) {
+  const t = today(), from = addDays(t, -(days - 1));
+  const cnt = {}, exs = {};
+  for (const d of Object.keys(db.workouts).sort()) {
+    if (d < from || d > t) continue;
+    const hit = new Set();
+    for (const b of db.workouts[d].blocks) for (const it of b.items) {
+      if (!it.sets.some(x => x.kg != null || x.reps != null)) continue;
+      const ex = exById(it.ex); if (!ex) continue;
+      for (const m of ex.muscles || []) {
+        hit.add(m); exs[m] = exs[m] || {};
+        (exs[m][ex.id] = exs[m][ex.id] || []).push({ date: d, kg: topKg(it) ?? 0 });
+      }
+    }
+    for (const m of hit) cnt[m] = (cnt[m] || 0) + 1;
+  }
+  return { cnt, exs };
+}
+function bodySvg(view, cnt, th) {
+  const paths = BODY[view].map(([k, g, x, y, d]) => k === 'silhouette' ? `<path class="bm-sil" transform="translate(${x} ${y})" d="${d}"/>`
+    : k === 'hair' ? `<path class="bm-hair" transform="translate(${x} ${y})" d="${d}"/>`
+    : `<path class="bm-m lv${lvl(cnt[g] || 0, th)} ${ui.bsel === g ? 'is-sel' : ''}" data-act="bd-sel" data-g="${g}" transform="translate(${x} ${y})" d="${d}"><title>${g}</title></path>`).join('');
+  return `<svg class="bm-fig" viewBox="26 0 108 340" role="img" aria-label="${view === 'front' ? 'Спереди' : 'Сзади'}">${paths}</svg>`;
+}
+function scrBody(tab) {
+  const head = `<div class="cap">Тело</div><h1 class="h-display">Прогресс тела</h1>
+    <div class="seg is-wide"><a class="${tab !== 'm' ? 'is-on' : ''}" href="#/body">Мышцы</a><a class="${tab === 'm' ? 'is-on' : ''}" href="#/body/m">Замеры</a></div>`;
+  return head + (tab === 'm' ? bodyMeasures() : bodyMuscles());
+}
+function bodyMuscles() {
+  const P = PERIODS.find(x => x[0] === ui.bperiod) || PERIODS[1];
+  const [, , days, th, lbl] = P;
+  const { cnt, exs } = muscleStats(days);
+  const chips = `<div class="chips">${PERIODS.map(x => `<button class="chip ${x[0] === P[0] ? 'is-on' : ''}" data-act="bd-period" data-p="${x[0]}">${x[1]}</button>`).join('')}</div>`;
+  const rng = (a, b) => (a === b ? `${a}` : `${a}–${b}`);
+  const legend = [[3, `${th[0]}+ раз`], [2, rng(th[1], th[0] - 1)], [1, rng(th[2], th[1] - 1)], [0, 'не было']].map(([l, t]) => `<span class="bm-lg"><i class="lv${l}"></i>${t}</span>`).join('');
+  const map = `<div class="card bm-card"><div class="bm-figs"><div>${bodySvg('front', cnt, th)}<span>Спереди</span></div><div>${bodySvg('back', cnt, th)}<span>Сзади</span></div></div><div class="bm-legend">${legend}</div></div>`;
+  const noMus = !db.exercises.some(e => (e.muscles || []).length);
+  const hint = noMus ? `<div class="card"><p class="sub">Чтобы фигура раскрасилась, отметьте в упражнениях, какие мышцы они нагружают: «Ещё → Упражнения».</p><a class="btn is-sm" href="#/exs">${ic('dumbbell', 18)}Упражнения</a></div>` : '';
+  let sel = '';
+  if (ui.bsel) {
+    const g = ui.bsel; const n = cnt[g] || 0;
+    const list = Object.entries(exs[g] || {}).map(([id, arr]) => ({ ex: exById(id), n: arr.length, cur: arr[arr.length - 1].kg, first: arr[0].kg })).filter(x => x.ex).sort((a, b) => b.n - a.n);
+    const rows = list.map(x => {
+      const dl = x.cur - x.first;
+      return `<a class="ls-row" href="#/p/${x.ex.id}"><span class="ls-t"><b>${esc(x.ex.name)}</b><span>${x.n} ${plural(x.n, 'раз', 'раза', 'раз')} · ${x.ex.type === 'cardio' ? '' : 'рабочий '}${label(x.ex, x.cur)}</span></span>${dl > 0 ? `<span class="bm-delta">+${num(dl)} ${x.ex.type === 'cardio' ? 'мин' : 'кг'}</span>` : '<span class="ls-v">—</span>'}${ic('chevron-right', 18)}</a>`;
+    }).join('');
+    sel = `<div class="card bm-sel"><div class="sh-head"><div class="sh-titles"><div class="cap acc">Выбрано</div><h2 class="h-title2">${esc(g)}</h2><p class="sub">${n ? `${n} ${plural(n, 'тренировка', 'тренировки', 'тренировок')} ${lbl}` : `Не было ${lbl}`}</p></div><button class="ib is-round" data-act="bd-sel" data-g="${esc(g)}" aria-label="Закрыть">${ic('x', 20)}</button></div>
+      ${rows ? `<div class="card is-list">${rows}</div>` : ''}</div>`;
+  }
+  const max = Math.max(1, ...Object.values(cnt));
+  const groups = [...MUSCLES].sort((a, b) => (cnt[b] || 0) - (cnt[a] || 0)).map(g => {
+    const n = cnt[g] || 0;
+    return `<button class="bm-row ${n ? '' : 'is-zero'} ${ui.bsel === g ? 'is-sel' : ''}" data-act="bd-sel" data-g="${g}"><span>${g}</span><span class="bm-track"><i class="lv${lvl(n, th)}" style="width:${n ? Math.max(4, n / max * 100) : 0}%"></i></span><b>${n}</b></button>`;
+  }).join('');
+  return `${chips}${map}${hint}${sel}<div class="sec-row"><h2 class="h-sec">Группы мышц ${lbl}</h2><span class="sub">тренировок</span></div><div class="card bm-list">${groups}</div>`;
+}
+
+const MRANGES = [['m', '1 мес', 30, 'за месяц'], ['q', '3 мес', 91, 'за 3 месяца'], ['h', '6 мес', 182, 'за полгода'], ['y', 'Год', 365, 'за год']];
+function bodyMeasures() {
+  const ms = [...db.measures].sort((a, b) => a.date.localeCompare(b.date));
+  const fab = `<button class="fab is-pill" data-act="ms-new">${ic('plus', 22)}Замер</button>`;
+  if (!ms.length) return `<div class="card empty"><span class="empty-ic">${ic('scale', 30)}</span><p><b>Замеров пока нет</b></p><p class="sub">Добавьте вес и обхваты после измерения — здесь появится, как они меняются.</p><button class="btn is-acc is-sm" data-act="ms-new">${ic('plus', 18)}Первый замер</button></div>`;
+  let wcard = '';
+  const series = ms.filter(m => m.weight != null);
+  if (series.length) {
+    const R = MRANGES.find(r => r[0] === ui.mrange) || MRANGES[1];
+    const from = addDays(today(), -R[2]);
+    let pts = series.filter(m => m.date >= from);
+    if (!pts.length) pts = [series[series.length - 1]];
+    const last = series[series.length - 1];
+    const dl = Math.round((pts[pts.length - 1].weight - pts[0].weight) * 10) / 10;
+    wcard = `<div class="card wc-card"><div class="pg-head"><div><div class="cap wc-cap">${ic('scale', 16)}Вес</div><div class="pg-big"><b>${num(last.weight)}</b><i>кг</i></div></div>
+      ${dl ? `<div class="pg-delta"><span class="badge">${ic(dl < 0 ? 'arrow-down-right' : 'arrow-up-right', 14)}${num(Math.abs(dl))} кг</span><span>${R[3]}</span></div>` : ''}</div>
+      <div class="chips is-even">${MRANGES.map(r => `<button class="chip ${r[0] === R[0] ? 'is-on' : ''}" data-act="ms-range" data-r="${r[0]}">${r[1]}</button>`).join('')}</div>
+      ${weightChart(pts.map(m => ({ date: m.date, v: m.weight })))}</div>`;
+  }
+  // обхваты: последнее значение и разница с прошлым замером этого же параметра
+  const withP = ms.filter(m => PARAMS.some(([k]) => m[k] != null));
+  let params = '';
+  if (withP.length) {
+    const cards = PARAMS.map(([k, n]) => {
+      const vals = ms.filter(m => m[k] != null); if (!vals.length) return '';
+      const v = vals[vals.length - 1][k], pv = vals.length > 1 ? vals[vals.length - 2][k] : null;
+      const d = pv == null ? null : Math.round((v - pv) * 10) / 10;
+      return `<div class="ms-card"><div class="ms-top"><span>${n}</span>${ic('ruler', 16)}</div><div class="ms-val"><b>${num(v)}</b><i>см</i>${d != null ? `<span class="ms-d ${d ? '' : 'is-zero'}">${d > 0 ? '+' : ''}${num(d)}</span>` : ''}</div></div>`;
+    }).join('');
+    params = `<div class="sec-row"><h2 class="h-sec">Параметры, см</h2><span class="sub">${fmtDM(withP[withP.length - 1].date)}</span></div><div class="ms-cards">${cards}</div>`;
+  }
+  const hist = [...ms].reverse().map(m => {
+    const x = parse(m.date);
+    const txt = PARAMS.filter(([k]) => m[k] != null).map(([k, n]) => `${n.toLowerCase()} ${num(m[k])}`).join(' · ');
+    return `<button class="ls-row ms-row" data-act="ms-edit" data-id="${m.id}"><span class="ms-date"><b>${x.getDate()}</b><span>${MON[x.getMonth()]}</span></span><span class="ls-t"><b>${m.weight != null ? `${num(m.weight)} кг` : 'Обхваты'}</b>${txt ? `<span class="ms-txt">${txt}</span>` : ''}</span>${ic('chevron-right', 18)}</button>`;
+  }).join('');
+  return `${wcard}${params}<div class="sec-row"><h2 class="h-sec">История замеров</h2></div><div class="card is-list">${hist}</div>${fab}`;
+}
+function weightChart(pts) {
+  const W = 310, H = 160, L = 6, Rp = 34, T = 18, B = 26;
+  const t0 = parse(pts[0].date).getTime(), t1 = parse(pts[pts.length - 1].date).getTime(), span = Math.max(t1 - t0, 1);
+  const vs = pts.map(p => p.v);
+  let lo = Math.floor(Math.min(...vs) - 0.3), hi = Math.ceil(Math.max(...vs) + 0.3);
+  if (hi - lo < 2) hi = lo + 2;
+  const X = p => (pts.length === 1 ? (L + W - Rp) / 2 : L + (parse(p.date).getTime() - t0) / span * (W - L - Rp));
+  const Y = v => T + (hi - v) / (hi - lo) * (H - T - B);
+  const P = pts.map(p => [X(p), Y(p.v)]);
+  let d = `M${P[0][0].toFixed(1)} ${P[0][1].toFixed(1)}`;
+  for (let i = 0; i < P.length - 1; i++) {
+    const p0 = P[i - 1] || P[i], p1 = P[i], p2 = P[i + 1], p3 = P[i + 2] || p2;
+    const c1 = [p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6], c2 = [p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6];
+    d += ` C${c1[0].toFixed(1)} ${c1[1].toFixed(1)} ${c2[0].toFixed(1)} ${c2[1].toFixed(1)} ${p2[0].toFixed(1)} ${p2[1].toFixed(1)}`;
+  }
+  const base = H - B;
+  const area = P.length > 1 ? `<path class="wc-area" d="${d} L${P[P.length - 1][0].toFixed(1)} ${base} L${P[0][0].toFixed(1)} ${base}Z"/>` : '';
+  const mid = (hi + lo) / 2;
+  const grid = [hi, mid, lo].map(v => `<line class="wc-grid" x1="${L}" x2="${W - Rp + 6}" y1="${Y(v)}" y2="${Y(v)}"/><text class="wc-t" x="${W - 2}" y="${Y(v) + 4}" text-anchor="end">${num(v)}</text>`).join('');
+  let months = '';
+  if (pts.length > 1) {
+    const m0 = parse(pts[0].date); const cur = new Date(m0.getFullYear(), m0.getMonth() + 1, 1); const out = [];
+    while (cur.getTime() <= t1) { out.push(new Date(cur)); cur.setMonth(cur.getMonth() + 1); }
+    const st = Math.max(1, Math.ceil(out.length / 5));
+    months = out.filter((_, i) => i % st === 0).map(x => `<text class="wc-t" x="${L + (x.getTime() - t0) / span * (W - L - Rp)}" y="${H - 6}" text-anchor="middle">${cap1(MON[x.getMonth()])}</text>`).join('');
+  }
+  const dots = P.slice(0, -1).map(p => `<circle class="wc-dot" cx="${p[0]}" cy="${p[1]}" r="3"/>`).join('');
+  const lp = P[P.length - 1], lpt = pts[pts.length - 1];
+  const tip = `${num(lpt.v)} · ${fmtDM(lpt.date)}`; const tw = tip.length * 6.4 + 18;
+  const tx = Math.max(L, Math.min(lp[0] - tw - 10, W - Rp - tw)), ty = Math.max(2, lp[1] - 32);
+  return `<svg class="wc-svg" viewBox="0 0 ${W} ${H}">
+    <defs><linearGradient id="wcg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--accent)" stop-opacity=".3"/><stop offset="1" stop-color="var(--accent)" stop-opacity="0"/></linearGradient></defs>
+    ${grid}${area}${P.length > 1 ? `<path class="wc-line" d="${d}"/>` : ''}${dots}<circle class="wc-last" cx="${lp[0]}" cy="${lp[1]}" r="6"/>
+    <rect class="wc-tip" x="${tx}" y="${ty}" width="${tw}" height="22" rx="11"/><text class="wc-tipt" x="${tx + tw / 2}" y="${ty + 15}" text-anchor="middle">${tip}</text>${months}</svg>`;
+}
+function shMeasure(id) {
+  const m = id ? db.measures.find(x => x.id === id) : null;
+  const prev = [...db.measures].sort((a, b) => b.date.localeCompare(a.date))[0];
+  const S = { id, date: m?.date || today(), v: {} };
+  for (const k of ['weight', ...PARAMS.map(x => x[0])]) S.v[k] = m?.[k] ?? null;
+  shMeasure.S = S;
+  const fld = (k, n, unit) => `<label class="fld is-sm"><span>${n}, ${unit}</span><input inputmode="decimal" data-in="ms-v" data-k="${k}" value="${S.v[k] != null ? num(S.v[k]) : ''}" placeholder="${!m && prev?.[k] != null ? num(prev[k]) : '—'}"></label>`;
+  openSheet(() => `${shHead(m ? 'Замер' : 'Новый замер', m ? '' : 'Заполните то, что измерили, — например, только вес. Серым — прошлые значения.')}
+    <label class="fld is-sm"><span>Дата</span><input type="date" data-in="ms-date" value="${S.date}" max="${today()}"></label>
+    <div class="ms-grid">${fld('weight', 'Вес', 'кг')}${PARAMS.map(([k, n]) => fld(k, n, 'см')).join('')}</div>
+    <div class="sh-foot">${m ? `<button class="ib is-round is-lg" data-act="ms-del" aria-label="Удалить">${ic('trash', 20)}</button>` : ''}<button class="btn is-acc is-grow" data-act="ms-save">${ic('check', 20)}Сохранить</button></div>`);
 }
 
 // ——— ЕЩЁ ———
@@ -677,6 +820,23 @@ const A = {
   'ed-del': () => { const E = ui.ed; shConfirm('Удалить упражнение?', `«${esc(E.name)}»`, 'Удалить', () => { db.exercises = db.exercises.filter(x => x.id !== E.id); save(); ui.ed = null; go('#/exs'); }); },
   // прогресс
   'pg-pick': () => shPickProgress(),
+  // тело
+  'bd-period': el => { ui.bperiod = el.dataset.p; render(); },
+  'bd-sel': el => { const g = el.dataset.g; ui.bsel = ui.bsel === g ? null : g; render(); if (ui.bsel) setTimeout(() => document.querySelector('.bm-sel')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 30); },
+  'ms-range': el => { ui.mrange = el.dataset.r; render(); },
+  'ms-new': () => shMeasure(null),
+  'ms-edit': el => shMeasure(el.dataset.id),
+  'ms-save': () => {
+    const S = shMeasure.S;
+    const vals = Object.entries(S.v).filter(([, v]) => v != null);
+    if (!vals.length) { toast('Заполните хотя бы одно поле'); return; }
+    let m = S.id ? db.measures.find(x => x.id === S.id) : db.measures.find(x => x.date === S.date);
+    if (!m) { m = { id: uid(), date: S.date }; db.measures.push(m); }
+    m.date = S.date;
+    for (const k of Object.keys(S.v)) { if (S.v[k] == null) { if (S.id) delete m[k]; } else m[k] = S.v[k]; }
+    save(); closeSheet(render);
+  },
+  'ms-del': () => { const id = shMeasure.S.id; closeSheet(() => shConfirm('Удалить замер?', '', 'Удалить', () => { db.measures = db.measures.filter(x => x.id !== id); save(); render(); })); },
   // ещё
   'accent': el => { db.settings.accent = el.dataset.id; save(); applyAccent(); render(); },
   'def-sets': el => { db.settings.defaultSets = Math.max(1, Math.min(10, db.settings.defaultSets + +el.dataset.n)); save(); render(); },
@@ -745,6 +905,8 @@ document.addEventListener('input', e => {
   if (k === 'ed-name') ui.ed.name = v;
   if (k === 'ed-basekg') ui.ed.base.kg = parseFloat(v.replace(',', '.')) || 0;
   if (k === 'ce-name') shCatEdit.S.name = v;
+  if (k === 'ms-v') { const val = v.trim() === '' ? null : parseFloat(v.replace(',', '.')); if (val == null || !isNaN(val)) shMeasure.S.v[el.dataset.k] = val; }
+  if (k === 'ms-date' && v) shMeasure.S.date = v;
 });
 document.addEventListener('change', e => {
   const el = e.target;
@@ -771,7 +933,7 @@ if (DEMO) {
   const firstItem = () => db.workouts[d]?.blocks[0]?.items[0]?.id;
   const H = {
     sets: () => shSets(d, firstItem()), add: () => shAddEx(d), copy: () => shCal(d, 'copy'), move: () => shCal(d, 'move'), newwk: () => shCal(today(), 'new'),
-    repeat: () => shRepeat(d), daycats: () => shDayCats(d), daymenu: () => A['day-menu'](), pick: () => shPickProgress(), backup: () => shBackup(), catedit: () => shCatEdit('legs'),
+    repeat: () => shRepeat(d), daycats: () => shDayCats(d), daymenu: () => A['day-menu'](), pick: () => shPickProgress(), measure: () => shMeasure(null), backup: () => shBackup(), catedit: () => shCatEdit('legs'),
   };
   if (o && H[o]) setTimeout(H[o], 100);
 }

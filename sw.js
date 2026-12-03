@@ -1,7 +1,7 @@
 // Сервис-воркер: приложение открывается и без интернета.
 // Сначала сеть (чтобы обновления приходили сразу), без сети — сохранённая копия.
-const VERSION = 'tyaga-v1';
-const SHELL = ['./', 'index.html', 'styles.css', 'js/app.js', 'js/store.js', 'js/icons.js', 'js/visuals.js', 'manifest.webmanifest',
+const VERSION = 'tyaga-v2';
+const SHELL = ['./', 'index.html', 'styles.css', 'js/app.js', 'js/store.js', 'js/icons.js', 'js/visuals.js', 'js/bodymap.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'fonts/fonts.css', 'fonts/geologica-cyrillic.woff2', 'fonts/geologica-latin.woff2', 'fonts/onest-cyrillic.woff2', 'fonts/onest-latin.woff2'];
 
 self.addEventListener('install', e => {

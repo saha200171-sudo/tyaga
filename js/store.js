@@ -40,8 +40,12 @@ function fresh() {
     ],
     exercises: [],
     workouts: {},
+    measures: [],
   };
 }
+
+// Замеры: вес и обхваты (см)
+export const PARAMS = [['waist', 'Талия'], ['hips', 'Бёдра'], ['glutes', 'Ягодицы'], ['chest', 'Грудь'], ['thigh', 'Бедро'], ['arm', 'Плечо']];
 
 export let db = null;
 
@@ -49,6 +53,7 @@ export function load() {
   if (DEMO) { db = makeDemo(); return db; }
   try { db = JSON.parse(localStorage.getItem(KEY)); } catch { db = null; }
   if (!db || !db.v) db = fresh();
+  if (!db.measures) db.measures = [];
   return db;
 }
 
@@ -63,6 +68,7 @@ export function save() {
 
 export function replaceAll(obj) {
   if (!obj || !obj.v || !obj.workouts || !obj.exercises) throw new Error('Это не файл «Тяги»');
+  if (!obj.measures) obj.measures = [];
   db = obj; save();
 }
 export function exportJSON() { return JSON.stringify(db, null, 1); }
@@ -170,5 +176,13 @@ function makeDemo() {
     const lp = src.blocks[0].items[0]; lp.sets[2].kg += 5;
     s.workouts[t] = src;
   }
+  // замеры: вес раз в две недели, обхваты раз в месяц
+  const W = [60.2, 60.0, 59.9, 59.6, 59.7, 59.3, 59.0, 58.9, 58.6, 58.4];
+  W.forEach((w, i) => {
+    const d = addDays(t, -(W.length - 1 - i) * 10 - 2);
+    const m = { id: uid(), date: d, weight: w };
+    if (i % 3 === 0 || i === W.length - 1) Object.assign(m, { waist: 68 - Math.floor(i / 4), hips: 95 + Math.floor(i / 9), glutes: 96 + Math.floor(i / 4), chest: 88, thigh: 55 + Math.floor(i / 9), arm: 27 });
+    s.measures.push(m);
+  });
   return s;
 }

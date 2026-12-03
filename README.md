@@ -3,7 +3,7 @@
 Личное приложение (PWA) для записи тренировок: дни, упражнения, сеты, подходы (кг × повторы), копирование плана на другой день и прогресс по каждому снаряду.
 
 - Сайт: https://saha200171-sudo.github.io/tyaga/ — открыть в Chrome на Android → «Установить приложение».
-- Демо с выдуманными данными (ничего не сохраняет): `?demo`, сразу открыть окно — `?demo&open=sets|add|copy|move|newwk|repeat|daycats|daymenu|pick|backup|catedit`.
+- Демо с выдуманными данными (ничего не сохраняет): `?demo`, сразу открыть окно — `?demo&open=sets|add|copy|move|newwk|repeat|daycats|daymenu|pick|measure|backup|catedit`.
 - Записи хранятся только в телефоне (localStorage). Резервная копия — «Ещё → Резервная копия» (файл .json).
 - Дизайн: Figma «Тяга - тренировки приложение».
 
